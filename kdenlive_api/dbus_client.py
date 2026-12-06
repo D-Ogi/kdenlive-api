@@ -530,9 +530,19 @@ class KdenliveDBus:
     def create_title_clip(self, title_xml: str, duration_frames: int,
                           clip_name: str = "Title clip",
                           folder_id: str = "-1") -> str:
-        """Create a title clip in the bin. Returns bin ID or '-1'."""
+        """Create a title clip in the bin. Returns bin ID or '-1'.
+
+        If *title_xml* contains newlines, it is base64-encoded with a
+        ``base64:`` prefix to survive dbus-send on Windows.  The C++
+        ``scriptCreateTitleClip`` detects the prefix and decodes.
+        """
+        xml_to_send = title_xml
+        if "\n" in title_xml:
+            import base64
+            xml_to_send = "base64:" + base64.b64encode(
+                title_xml.encode("utf-8")).decode("ascii")
         result = self._call("scriptCreateTitleClip",
-                            title_xml, duration_frames, clip_name, folder_id)
+                            xml_to_send, duration_frames, clip_name, folder_id)
         return str(result) if result else "-1"
 
     def get_title_xml(self, bin_id: str) -> str:
@@ -541,8 +551,17 @@ class KdenliveDBus:
         return str(result) if result else ""
 
     def set_title_xml(self, bin_id: str, new_xml: str) -> bool:
-        """Set the XML content of a title clip and reload. Returns True on success."""
-        result = self._call("scriptSetTitleXml", bin_id, new_xml)
+        """Set the XML content of a title clip and reload. Returns True on success.
+
+        If *new_xml* contains newlines, it is base64-encoded with a
+        ``base64:`` prefix.  The C++ side detects and decodes.
+        """
+        xml_to_send = new_xml
+        if "\n" in new_xml:
+            import base64
+            xml_to_send = "base64:" + base64.b64encode(
+                new_xml.encode("utf-8")).decode("ascii")
+        result = self._call("scriptSetTitleXml", bin_id, xml_to_send)
         if isinstance(result, str):
             return result.lower() == "true"
         return bool(result)
@@ -823,7 +842,22 @@ class KdenliveDBus:
 
     def add_clip_effect(self, clip_id: int, effect_id: str,
                         params: dict[str, str] | None = None) -> bool:
-        """Add an effect to a timeline clip with optional parameters."""
+        """Add an effect to a timeline clip with optional parameters.
+
+        When any parameter value contains a comma, falls back to adding
+        the effect without params first, then setting each param
+        individually via scriptSetEffectParam.  This avoids the dbus-send
+        array:string: comma-splitting bug.
+        """
+        if params and any("," in str(v) for v in params.values()):
+            ok = bool(self._call("scriptAddClipEffect", clip_id, effect_id,
+                                 [], []))
+            if not ok:
+                return False
+            for k, v in params.items():
+                self._call("scriptSetEffectParam", clip_id, effect_id,
+                           k, str(v))
+            return True
         keys = list(params.keys()) if params else []
         values = list(params.values()) if params else []
         return bool(self._call("scriptAddClipEffect", clip_id, effect_id,
@@ -840,7 +874,17 @@ class KdenliveDBus:
 
     def set_effect_param(self, clip_id: int, effect_id: str,
                          param_name: str, value: str) -> bool:
-        """Set a single parameter on an existing effect."""
+        """Set a single parameter on an existing effect.
+
+        If *param_name* is ``shader_text``, the value is base64-encoded
+        before sending over D-Bus to avoid truncation of multi-line
+        shader code.  The MLT ``placebo.shader`` filter detects the
+        ``base64:`` prefix and decodes automatically.
+        """
+        if param_name == "shader_text" and value and "\n" in value:
+            import base64
+            value = "base64:" + base64.b64encode(
+                value.encode("utf-8")).decode("ascii")
         return bool(self._call("scriptSetEffectParam", clip_id, effect_id,
                                param_name, value))
 
@@ -1376,6 +1420,27 @@ class KdenliveDBus:
         if isinstance(result, str):
             return result.lower() == "true"
         return bool(result)
+
+    # ── AEP Import ────────────────────────────────────────────────────
+
+    def import_aep_preset(self, aep_file_path: str, preset_name: str = "") -> str:
+        """Import an After Effects .aep preset as a Kdenlive effect group.
+
+        Parses the binary AEP file, maps AE effects to MLT equivalents,
+        and saves the result as a custom effect-group XML in Kdenlive's
+        effects directory.
+
+        Args:
+            aep_file_path: Absolute path to the .aep file.
+            preset_name: Human-readable name for the preset.
+                         If empty, derived from the filename.
+
+        Returns:
+            Path to the saved XML file on success,
+            or a string starting with "ERROR:" on failure.
+        """
+        result = self._call("scriptImportAepPreset", aep_file_path, preset_name)
+        return result if isinstance(result, str) else str(result)
 
     # ── Preview / Frame Rendering ─────────────────────────────────────
 
