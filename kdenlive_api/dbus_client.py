@@ -447,23 +447,26 @@ class KdenliveDBus:
     # ── Media Pool (Bin) ───────────────────────────────────────────────
 
     def import_media(self, file_paths: list[str], folder_id: str = "-1") -> list[str]:
-        """Import media files into the bin via addProjectClip (native Kdenlive).
+        """Import media files into the bin via scriptImportMedia.
 
-        Adds files one by one, tracking new IDs per file to preserve order.
+        One call imports all paths and returns the bin ids in input order;
+        files already in the bin are not imported twice. dbus-send splits
+        string arrays on commas, so paths containing a comma go one per call
+        (still a single-element array).
         """
-        result_ids = []
-        for path in file_paths:
-            ids_before = set(self.get_all_clip_ids())
-            if folder_id and folder_id != "-1":
-                self._call("addProjectClip", path, folder_id)
-            else:
-                self._call("addProjectClip", path)
-            time.sleep(0.3)  # Let Kdenlive register the clip
-            ids_after = set(self.get_all_clip_ids())
-            new = ids_after - ids_before
-            if new:
-                result_ids.append(sorted(new, key=int)[0])
-        return result_ids
+        folder = folder_id or "-1"
+        paths = [str(p) for p in file_paths]
+        if not paths:
+            return []
+        groups = [paths] if not any("," in p for p in paths) else [[p] for p in paths]
+        ids: list[str] = []
+        for group in groups:
+            res = self._call("scriptImportMedia", group, folder)
+            if isinstance(res, str):
+                ids.extend(r for r in res.split("\n") if r)
+            elif res:
+                ids.extend(str(r) for r in res)
+        return ids
 
     def create_folder(self, name: str, parent_id: str = "-1") -> str:
         return self._call("scriptCreateFolder", name, parent_id)

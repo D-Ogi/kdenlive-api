@@ -4,7 +4,7 @@
 DBUS_SERVICE_PREFIX = "org.kde.kdenlive"
 DBUS_SERVICE = "org.kde.kdenlive"  # Will be resolved to org.kde.kdenlive-{PID} at runtime
 DBUS_PATH = "/MainWindow"
-DBUS_IFACE_SCRIPTING = "org.kde.kdenlive.MainWindow"
+DBUS_IFACE_SCRIPTING = "org.kde.kdenlive.scripting"
 DBUS_IFACE_RENDERING = "org.kde.kdenlive.MainWindow"
 
 # Track types (Resolve uses these strings)
