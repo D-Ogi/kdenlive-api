@@ -528,6 +528,20 @@ class KdenliveDBus:
                 d[k] = v
         return d
 
+    def get_undo_state(self) -> dict:
+        """{"index": int, "count": int, "clean": bool, "group_open": bool} of the undo stack
+        (scriptGetUndoIndex, scripting 4). Cheap, and allowed inside a labelled batch, where an
+        open group is not counted yet. Use it to check that nothing (a person in the UI, another
+        script) moved the stack between two calls."""
+        if self._use_batch():
+            reply = self._batch_unguarded(_batch.encode_request([("scriptGetUndoIndex", ())]))
+            v = dict(_batch.single_value(reply, "scriptGetUndoIndex"))
+        else:
+            v = dict(self._call("scriptGetUndoIndex"))
+        return {"index": int(v.get("index", 0)), "count": int(v.get("count", 0)),
+                "clean": str(v.get("clean")).lower() in ("true", "1"),
+                "group_open": str(v.get("group_open")).lower() in ("true", "1")}
+
     # ── Media Pool (Bin) ───────────────────────────────────────────────
 
     def import_media(self, file_paths: list[str], folder_id: str = "-1") -> list[str]:
