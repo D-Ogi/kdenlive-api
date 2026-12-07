@@ -542,6 +542,37 @@ class KdenliveDBus:
                 "clean": str(v.get("clean")).lower() in ("true", "1"),
                 "group_open": str(v.get("group_open")).lower() in ("true", "1")}
 
+    # ── Shader effects from JSON (gen_*.json) ─────────────────────────
+
+    def get_user_effects_dir(self) -> str:
+        """Kdenlive's own effect folder of this user (AppData/kdenlive/effects on Windows); created if missing."""
+        return str(self._call("scriptGetUserEffectsDir"))
+
+    def reload_effects(self) -> list[str]:
+        """Load the ae_*.json / gen_*.json shader effects again (new and changed files) and show them in
+        the effect list, without a restart. Returns the effect ids loaded."""
+        result = self._call("scriptReloadEffects")
+        return [str(x) for x in result] if isinstance(result, list) else []
+
+    def install_effect(self, name: str, descriptor: dict) -> str:
+        """Write a shader effect descriptor (the ae_*.json format, e.g. ShaderEffect.descriptor from
+        mcp_kdenlive.shaders.convert_shadertoy) as gen_<name>.json in the user's effect folder and load it.
+        Returns the effect id (descriptor["effectId"]); raises if Kdenlive did not load it. The file stays,
+        so a project using the effect opens again after a restart."""
+        import json
+        import re
+        from pathlib import Path
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", name or ""):
+            raise ValueError(f"effect name {name!r}: use lower-case letters, digits and underscores")
+        effect_id = str(descriptor.get("effectId") or "")
+        if not effect_id or not descriptor.get("shader"):
+            raise ValueError("descriptor needs effectId and shader")
+        path = Path(self.get_user_effects_dir()) / f"gen_{name}.json"
+        path.write_text(json.dumps(descriptor, indent=2) + "\n", encoding="utf-8", newline="\n")
+        if effect_id not in self.reload_effects():
+            raise RuntimeError(f"Kdenlive did not load {effect_id} from {path} (status must be 'implemented')")
+        return effect_id
+
     # ── Media Pool (Bin) ───────────────────────────────────────────────
 
     def import_media(self, file_paths: list[str], folder_id: str = "-1") -> list[str]:
