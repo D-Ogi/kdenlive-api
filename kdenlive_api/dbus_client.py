@@ -65,6 +65,10 @@ class ProjectRefused(RuntimeError):
     """new_project / open_project did not happen; the message says why, e.g. "refused: unsaved changes"."""
 
 
+class UiError(RuntimeError):
+    """A ui_* call could not find or drive the widget; the message is Kdenlive's reason."""
+
+
 class KdenliveDBus:
     """Low-level D-Bus proxy for Kdenlive scripting methods.
 
@@ -1719,6 +1723,66 @@ class KdenliveDBus:
             except json.JSONDecodeError:
                 return []
         return []
+
+    def show_item_assets(self, item_id: int, mix: bool = False) -> bool:
+        """Show an item's settings in the Effect/Composition Stack panel, as a click on it does.
+
+        A clip shows its effects, a composition its parameters; ``mix=True`` shows the mix at the start of
+        clip ``item_id`` (Kdenlive keeps a mix on the clip after the cut). The item becomes selected.
+        False when there is no such item (or no mix). Needs fork scripting contract 6.
+        """
+        return bool(self._call("scriptShowItemAssets", int(item_id), bool(mix)))
+
+    # ── UI parity (fork scripting contract 6) ─────────────────────────
+    # A panel is a dock's objectName ("effect_stack", "timeremap", "mixer", ...; get_panel_geometries lists
+    # them) or "" for the main window. A widget is addressed by its path from ui_tree. The calls send Qt events
+    # to the widget: the system cursor and keyboard are not used. kdenlive_api.ui finds widgets in a tree.
+
+    def ui_tree(self, panel: str = "") -> list[dict]:
+        """The visible widgets of a panel, parents before children.
+
+        Each widget: ``path`` (child indices from the panel, for ui_type / ui_click / ui_trigger_action),
+        ``class``, ``name`` (objectName), ``text`` (spin box, line edit, combo box, label or button text; a
+        slider's value), ``tip``, ``checked`` (checkable buttons), ``current`` (the checked action of a menu
+        button, e.g. the keyframe interpolation), ``enabled`` (only when False), ``x``, ``y``, ``w``, ``h``
+        (relative to the panel). Numbers are shown in Kdenlive's locale (e.g. "51,02%"). UiError for an
+        unknown panel.
+        """
+        raw = self._call("scriptUiTree", panel)
+        data = json.loads(raw) if isinstance(raw, str) and raw else []
+        if isinstance(data, dict):
+            raise UiError(str(data.get("error", data)))
+        return data
+
+    @staticmethod
+    def _ui_result(result) -> dict:
+        r = dict(result) if isinstance(result, dict) else {}
+        if str(r.get("ok", "")).lower() not in ("true", "1"):
+            raise UiError(str(r.get("error", "no reply")))
+        r["ok"] = True
+        return r
+
+    def ui_type(self, panel: str, path: str, text: str, enter: bool = True) -> dict:
+        """Type ``text`` into the field at ``path`` (or the first visible field inside it), replacing its
+        contents, then Return when ``enter``. Returns ``{"ok", "text", "class"}`` with the field's text after
+        typing. Type numbers in Kdenlive's locale (a decimal comma in Polish). UiError when there is no
+        visible, enabled field."""
+        return self._ui_result(self._call("scriptUiType", panel, path, text, bool(enter)))
+
+    def ui_click(self, panel: str, path: str) -> dict:
+        """Click the middle of the widget at ``path`` (left button). The click runs after the reply, so a
+        dialog it opens does not block the call: wait a moment before reading the result."""
+        return self._ui_result(self._call("scriptUiClick", panel, path))
+
+    def ui_trigger_action(self, panel: str, path: str, action: str) -> dict:
+        """Trigger the action named ``action`` (its text without "&", case ignored, or its objectName) of the
+        widget at ``path``: its own actions, its menu and sub-menus (e.g. "Cubic In" of the keyframe
+        interpolation button). Runs after the reply. UiError lists the actions the widget has."""
+        return self._ui_result(self._call("scriptUiTriggerAction", panel, path, action))
+
+    def ui_show_panel(self, panel: str) -> bool:
+        """Open the panel and bring its tab to the front, as a click on its tab does."""
+        return bool(self._call("scriptUiShowPanel", panel))
 
     # ── Subtitles ──────────────────────────────────────────────────────
 
