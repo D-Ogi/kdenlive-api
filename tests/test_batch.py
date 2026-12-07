@@ -50,3 +50,12 @@ def test_legacy_shape_matches_the_text_parser():
     assert batch.legacy_shape({"isInGroup": True, "id": 7, "members": [{"id": 5}]}) == \
         {"isInGroup": "true", "id": "7", "members": [{"id": "5"}]}
     assert batch.legacy_shape(["a\nb"]) == ["a\nb"]
+
+
+def test_reply_text_from_both_tools():
+    line = '{"ok":true,"results":[{"index":0,"method":"m","ok":true,"value":"a \\"q\\" b"}]}'
+    dbus_send = ('method return time=1 sender=:1.1 -> destination=:1.2 serial=3 reply_serial=2\n'
+                 '   string "' + line + '"\n')
+    assert batch.reply_text(dbus_send) == line
+    assert batch.reply_text(line + "\n") == line
+    assert batch.single_value(batch.decode_reply(batch.reply_text(dbus_send)), "m") == 'a "q" b'

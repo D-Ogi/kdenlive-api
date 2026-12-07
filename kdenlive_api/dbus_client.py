@@ -152,13 +152,19 @@ class KdenliveDBus:
 
     def _batch_unguarded(self, request: str) -> dict:
         arg, tmp = _batch.argument_for(request)
+        # dbus-send first: about 30 ms a call; qdbus starts Qt and introspects first (about 60 ms)
+        dbus_send = _find_dbus_tool("dbus-send")
         qdbus = _find_dbus_tool("qdbus") or "qdbus"
         try:
             for attempt in (0, 1):
-                cmd = [qdbus, self._service, DBUS_PATH, f"{DBUS_IFACE_SCRIPTING}.scriptBatch", arg]
+                if dbus_send:
+                    cmd = [dbus_send, "--session", "--print-reply", f"--dest={self._service}", DBUS_PATH,
+                           f"{DBUS_IFACE_SCRIPTING}.scriptBatch", "string:" + arg]
+                else:
+                    cmd = [qdbus, self._service, DBUS_PATH, f"{DBUS_IFACE_SCRIPTING}.scriptBatch", arg]
                 r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=120)
                 if r.returncode == 0:
-                    return _batch.decode_reply(r.stdout.strip())
+                    return _batch.decode_reply(_batch.reply_text(r.stdout))
                 if attempt == 0:  # the service may have restarted under a new name
                     old = self._service
                     self._service = self._discover_service()
@@ -176,10 +182,19 @@ class KdenliveDBus:
             if os.environ.get("KDENLIVE_API_TRANSPORT", "").lower() == "text" or self._proxy is not None:
                 self._transport = "text"
             else:
+                # The probe runs under the dialog guard: a modal dialog (crash splash) blocks any call.
+                # Only "Kdenlive has no such method" settles on text; another failure is not cached.
                 try:
-                    self._transport = "batch" if "results" in self._batch_unguarded('{"calls":[]}') else "text"
-                except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired):
-                    self._transport = "text"
+                    with dialog_guard():
+                        reply = self._batch_unguarded('{"calls":[]}')
+                    self._transport = "batch" if "results" in reply else "text"
+                except RuntimeError as exc:
+                    if "UnknownMethod" in str(exc) or "No such method" in str(exc):
+                        self._transport = "text"
+                    else:
+                        return False
+                except (ValueError, OSError, subprocess.TimeoutExpired):
+                    return False
         return self._transport == "batch"
 
     def _call_unguarded(self, method: str, *args) -> Any:
@@ -1394,6 +1409,24 @@ class KdenliveDBus:
 
     def add_guide(self, frame: int, comment: str, category: int) -> bool:
         return bool(self._call("scriptAddGuide", frame, comment, category))
+
+    def create_color_clip(self, name: str, color: str, duration: int, folder_id: str = "-1") -> str:
+        """Create a color clip in the bin (one undo step). color: "#RRGGBB", "#RRGGBBAA",
+        "0xRRGGBBAA" or a color name; duration in frames; folder_id "-1" = root.
+        Returns the bin id, or "-1" for a bad color, duration or folder."""
+        return str(self._call("scriptCreateColorClip", name, color, int(duration), str(folder_id)))
+
+    def get_version(self) -> dict:
+        """{"kdenlive": "26.12.0", "mlt": "7.42.0", "qt": "6.12.0", "scripting": 2}; "scripting" is
+        the revision of the scripting API (2: scriptBatch, scriptCreateColorClip, scriptGetVersion).
+        A build without scriptGetVersion gives {"scripting": 1} and the error text under "error"."""
+        try:
+            if self._use_batch():
+                reply = self._batch_unguarded(_batch.encode_request([("scriptGetVersion", ())]))
+                return dict(_batch.single_value(reply, "scriptGetVersion"))
+            return dict(self._call("scriptGetVersion"))
+        except Exception as exc:  # noqa: BLE001 - an older build has no such method
+            return {"scripting": 1, "error": str(exc)}
 
     def get_guides(self) -> list[dict]:
         result = self._call("scriptGetGuides")

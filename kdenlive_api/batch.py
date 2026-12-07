@@ -62,6 +62,17 @@ def argument_for(text: str) -> tuple[str, str | None]:
     return "@" + path.replace("\\", "/"), path
 
 
+def reply_text(stdout: str) -> str:
+    """The JSON line out of qdbus output (the line itself) or dbus-send --print-reply output
+    (``string "<json>"``; the reply is one ASCII line, so no unescaping is needed)."""
+    text = stdout.strip()
+    at = text.find('string "')
+    if at >= 0 and text.startswith("method return"):
+        body = text[at + len('string "'):].rstrip()
+        return body[:-1] if body.endswith('"') else body
+    return text
+
+
 def decode_reply(text: str) -> dict:
     """Parse the reply; a reply that is not JSON raises ValueError with the text."""
     try:
