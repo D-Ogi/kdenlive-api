@@ -7,6 +7,7 @@ button. Unknown dialogs are never clicked: they are reported to the caller.
 Policy (title without the " - Kdenlive" suffix -> button to press):
     File Recovery           -> No      (do not restore an auto-saved file)
     Project Already Opened  -> Cancel  (the project is open already; "Open Anyway" risks data loss)
+    Splash Screen           -> Start Normally  (shown after a crash; "Reset Configuration" is never pressed)
 
 Never pressed by any rule: "Reset Configuration", "Open Anyway", "Discard", "Delete", and anything that
 writes or overwrites a file without a user request ("Save", "Overwrite", "Replace"). Such a dialog
@@ -27,6 +28,7 @@ from typing import Iterator
 SAFE_BUTTONS: dict[str, str] = {
     "File Recovery": "No",
     "Project Already Opened": "Cancel",
+    "Splash Screen": "Start Normally",  # "Kdenlive crashed on last start": never "Reset Configuration"
 }
 FORBIDDEN_BUTTONS = frozenset({"Reset Configuration", "Open Anyway", "Discard", "Delete", "Save", "Overwrite", "Replace"})
 
