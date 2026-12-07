@@ -18,11 +18,17 @@ Never pressed by any rule: "Reset Configuration", "Open Anyway", "Discard", "Del
 writes or overwrites a file without a user request ("Save", "Overwrite", "Replace"). Such a dialog
 stays open and is reported as unknown.
 Switch off with the environment variable KDENLIVE_NO_DIALOG_GUARD=1.
+
+Every look for dialogs (list or press) appends one JSON line to a log: the time, this process and its
+command line, the parent process and its command line, the dialogs found and the button pressed. The
+log is the file named by KDENLIVE_DIALOG_LOG, else %LOCALAPPDATA%/kdenlive-api/dialogs.log; an empty
+KDENLIVE_DIALOG_LOG switches it off. Past 2 MB the log moves to <log>.1 and a new one starts.
 """
 
 from __future__ import annotations
 
 import contextlib
+import datetime
 import json
 import os
 import subprocess
@@ -98,9 +104,70 @@ ConvertTo-Json -InputObject @($out) -Compress -Depth 4
 """
 
 
+LOG_ENV = "KDENLIVE_DIALOG_LOG"
+LOG_MAX_BYTES = 2_000_000
+_parent: str | None = None  # "<pid> <command line>" of the parent process, read once
+
+
+def log_path() -> str | None:
+    """The file each look for dialogs is logged to; None when logging is off."""
+    value = os.environ.get(LOG_ENV)
+    if value is not None:
+        return value or None
+    base = os.environ.get("LOCALAPPDATA")
+    return os.path.join(base, "kdenlive-api", "dialogs.log") if base else None
+
+
+def _parent_command_line() -> str:
+    global _parent
+    if _parent is None:
+        ppid = os.getppid()
+        try:
+            cmd = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                 f"(Get-CimInstance Win32_Process -Filter 'ProcessId={ppid}').CommandLine"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15).stdout.strip()
+        except (OSError, subprocess.TimeoutExpired):
+            cmd = ""
+        _parent = f"{ppid} {cmd}".strip()
+    return _parent
+
+
+def _log(press: bool, found: list[dict], error: str = "") -> None:
+    """One line for one look; never raises (a log that cannot be written is skipped)."""
+    path = log_path()
+    if not path:
+        return
+    entry = {
+        "time": datetime.datetime.now().isoformat(timespec="milliseconds"),
+        "pid": os.getpid(),
+        "command": subprocess.list2cmdline([sys.executable, *sys.argv]),
+        "parent": _parent_command_line(),
+        "mode": "press" if press else "list",
+        "found": [{"title": d.get("title"), "buttons": d.get("buttons"), "pressed": d.get("pressed")}
+                  for d in found if isinstance(d, dict)],
+    }
+    if error:
+        entry["error"] = error
+    try:
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        if os.path.exists(path) and os.path.getsize(path) > LOG_MAX_BYTES:
+            os.replace(path, path + ".1")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
 def _run(press: bool) -> list[dict]:
     if sys.platform != "win32":
         return []
+    found, error = _look(press)
+    _log(press, found, error)
+    return found
+
+
+def _look(press: bool) -> tuple[list[dict], str]:
     env = dict(os.environ)
     env["KDENLIVE_DIALOG_POLICY"] = json.dumps(SAFE_BUTTONS)
     env["KDENLIVE_DIALOG_FORBIDDEN"] = json.dumps(sorted(FORBIDDEN_BUTTONS))
@@ -112,16 +179,16 @@ def _run(press: bool) -> list[dict]:
         proc = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=25, env=env)
-    except (OSError, subprocess.TimeoutExpired):
-        return []
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return [], type(e).__name__
     text = (proc.stdout or "").strip()
     if not text:
-        return []
+        return [], ""
     try:
         data = json.loads(text)
     except ValueError:
-        return []
-    return data if isinstance(data, list) else [data]
+        return [], "output is not JSON: " + text[:120]
+    return (data if isinstance(data, list) else [data]), ""
 
 
 def list_dialogs() -> list[dict]:

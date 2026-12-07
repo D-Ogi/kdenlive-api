@@ -985,7 +985,9 @@ class KdenliveDBus:
         return self._result_to_dict(result)
 
     def set_mix_duration(self, clip_id: int, new_duration: int) -> bool:
-        """Change the duration of a mix on a clip."""
+        """Change the duration of the mix that starts ``clip_id`` (centred on the cut). False, and nothing
+        changed, when there is no mix or the clips have too few spare frames for that duration; True when
+        the mix has that duration now (one undo step)."""
         result = self._call("scriptSetMixDuration", clip_id, new_duration)
         if isinstance(result, str):
             return result.lower() == "true"
@@ -1313,7 +1315,10 @@ class KdenliveDBus:
     def set_clip_transform(self, clip_id: int, frame: int,
                            x: int, y: int, width: int, height: int,
                            opacity: float = 1.0) -> bool:
-        """Set a transform keyframe on a clip (position + size + opacity)."""
+        """Set a transform keyframe on a clip (position + size + opacity) at ``frame``, with one undo step.
+        Adds the clip's transform effect when it has none. ``opacity`` is 0 to 1 (clamped). Every animated
+        parameter of the effect (rect, rotation, rotation anchor) gets a key at that frame, so a later trim
+        moves them together."""
         result = self._call("scriptSetClipTransform", clip_id,
                             frame, x, y, width, height, opacity)
         if isinstance(result, str):
