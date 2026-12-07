@@ -51,3 +51,9 @@ def test_write_and_overwrite_buttons_are_forbidden():
     for name in ("Save", "Overwrite", "Replace", "Open Anyway", "Reset Configuration", "Discard", "Delete"):
         assert name in dialogs.FORBIDDEN_BUTTONS
     assert not dialogs.FORBIDDEN_BUTTONS & set(dialogs.SAFE_BUTTONS.values())
+
+
+def test_file_dialogs_are_closed_not_answered():
+    for title in ("Save As", "Zapisywanie jako", "Open", "Otwieranie"):
+        assert dialogs.SAFE_BUTTONS[title] == dialogs.CLOSE
+    assert dialogs.CLOSE not in dialogs.FORBIDDEN_BUTTONS

@@ -8,6 +8,8 @@ Policy (title without the " - Kdenlive" suffix -> button to press):
     File Recovery           -> No      (do not restore an auto-saved file)
     Project Already Opened  -> Cancel  (the project is open already; "Open Anyway" risks data loss)
     Splash Screen           -> Start Normally  (shown after a crash; "Reset Configuration" is never pressed)
+    Save As / Open file dialogs (English and Polish titles) -> closed (= Cancel; nothing is written).
+        Seen when a script saves an untitled project: the file dialog blocks every call.
 
 Never pressed by any rule: "Reset Configuration", "Open Anyway", "Discard", "Delete", and anything that
 writes or overwrites a file without a user request ("Save", "Overwrite", "Replace"). Such a dialog
@@ -30,6 +32,10 @@ SAFE_BUTTONS: dict[str, str] = {
     "Project Already Opened": "Cancel",
     "Splash Screen": "Start Normally",  # "Kdenlive crashed on last start": never "Reset Configuration"
 }
+# "<close>": close the window (WindowPattern.Close), which for a file dialog is Cancel in any language
+CLOSE = "<close>"
+for _title in ("Save As", "Save File", "Open", "Open File", "Zapisywanie jako", "Zapisz jako", "Otwieranie", "Otwórz"):
+    SAFE_BUTTONS[_title] = CLOSE
 FORBIDDEN_BUTTONS = frozenset({"Reset Configuration", "Open Anyway", "Discard", "Delete", "Save", "Overwrite", "Replace"})
 
 # PowerShell script: lists modal windows of kdenlive.exe, presses `$Press` map entries.
@@ -66,7 +72,10 @@ foreach ($w in $wins) {
   if ($env:KDENLIVE_DIALOG_PRESS -eq '1') {
     $want = $policy.$title
     $forbidden = ConvertFrom-Json $env:KDENLIVE_DIALOG_FORBIDDEN
-    if ($want -and ($forbidden -notcontains $want)) {
+    if ($want -eq '<close>') {
+      $wp = $w.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+      if ($wp) { $wp.Close(); $pressed = $want }
+    } elseif ($want -and ($forbidden -notcontains $want)) {
       foreach ($b in $btns) { if ($b.Current.Name -eq $want) {
         $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); $pressed = $want; break } }
     }

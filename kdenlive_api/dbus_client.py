@@ -447,6 +447,8 @@ class KdenliveDBus:
         return False
 
     def save_project(self) -> bool:
+        """Save the open project to its file. False for an untitled project (use save_project_as):
+        Kdenlive would open the "Save As" file dialog, which blocks every call."""
         return bool(self._call("scriptSaveProject"))
 
     def save_project_as(self, file_path: str) -> bool:
