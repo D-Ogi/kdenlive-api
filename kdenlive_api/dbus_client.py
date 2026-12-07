@@ -799,8 +799,8 @@ class KdenliveDBus:
         falls back to in 0 when Kdenlive reinserts it (mix, move on the same track, speed),
         a clip inserted with its zone keeps its in point.
         """
-        valid = self._get_valid_track_ids()
-        if valid and track_id not in valid:
+        track_id = self._known_track(track_id)
+        if track_id is None:
             return -1  # Non-existent track
         if in_point is not None or out_point is not None:
             if "/" in str(bin_clip_id):
@@ -816,9 +816,10 @@ class KdenliveDBus:
 
     def insert_clips_sequentially(self, bin_clip_ids: list[str], track_id: int,
                                    start_position: int) -> list[int]:
-        valid = self._get_valid_track_ids()
-        if valid and track_id not in valid:
-            raise ValueError(f"Invalid track_id {track_id}. Valid: {sorted(valid)}")
+        tid = self._known_track(track_id)
+        if tid is None:
+            raise ValueError(f"Invalid track_id {track_id}. Valid: {sorted(self._get_valid_track_ids())}")
+        track_id = tid
         result = self._call("scriptInsertClipsSequentially",
                             bin_clip_ids, track_id, start_position)
         if isinstance(result, list):
@@ -828,8 +829,8 @@ class KdenliveDBus:
         return []
 
     def move_clip(self, clip_id: int, track_id: int, position: int) -> bool:
-        valid = self._get_valid_track_ids()
-        if valid and track_id not in valid:
+        track_id = self._known_track(track_id)
+        if track_id is None:
             return False  # Non-existent track
         return bool(self._call("scriptMoveClip", clip_id, track_id, position))
 
@@ -839,6 +840,17 @@ class KdenliveDBus:
 
     def delete_timeline_clip(self, clip_id: int) -> bool:
         return bool(self._call("scriptDeleteTimelineClip", clip_id))
+
+    def _known_track(self, track_id) -> int | None:
+        """The track id as an int when the project has that track, else None. Takes the id as D-Bus gives
+        it ("3") or as an int; a lookup of "3" in the set of ints found nothing, and the calls failed
+        without an error (get_clips_on_track gave [])."""
+        try:
+            tid = int(track_id)
+        except (TypeError, ValueError):
+            return None
+        valid = self._get_valid_track_ids()
+        return tid if not valid or tid in valid else None
 
     def _get_valid_track_ids(self) -> set[int]:
         """Return set of valid track IDs from current project."""
@@ -852,8 +864,8 @@ class KdenliveDBus:
 
     def get_clips_on_track(self, track_id: int) -> list[dict]:
         """Get all clips on a track. Validates track_id to prevent crash."""
-        valid = self._get_valid_track_ids()
-        if valid and track_id not in valid:
+        track_id = self._known_track(track_id)
+        if track_id is None:
             return []  # Non-existent track — would crash Kdenlive
         result = self._call("scriptGetClipsOnTrack", track_id)
         if isinstance(result, list):
