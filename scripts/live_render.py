@@ -9,7 +9,7 @@ streams), renders it through Kdenlive's own job queue, and checks:
  3. one pixel of the middle frame is the clip colour;
  4. a second render to the same file without overwrite is refused with a readable reason, nothing queued;
     with overwrite=True it runs;
- 5. a long render (whole project x params) aborted with abort_render() ends as "aborted";
+ 5. a long render (a 2 minute clip added for this step, undone after it) aborted with abort_render() ends as "aborted";
  6. refusals: unknown preset, missing folder, relative path, bad range.
 CHANGES THE OPEN PROJECT: makes a new scratch project first (saved under F:/kdenlive-work/gui-test).
 """
@@ -119,7 +119,13 @@ def main() -> int:
     slow = out_dir / "abort.mp4"
     if slow.exists():
         slow.unlink()
-    # make the job slow enough to catch it running: very slow x264 settings
+    # A job long enough for the abort to reach it while it runs: the 4 s project renders in about 2 s, and an
+    # abort that comes while the render process is finishing loses (as the Render window's Abort button).
+    # Two minutes of video after the red clip, undone after this step.
+    before_long = c.get_undo_state()["index"]
+    long_bin = c.create_color_clip("abort-long", "#00ff00", int(120 * fps))
+    time.sleep(1)
+    c._call("scriptInsertClip", f"V{long_bin}", tracks["V1"], frames)
     c.render(preset, str(slow), params={"preset": "placebo", "crf": "0"})
     state, end = "", time.monotonic() + 60
     while time.monotonic() < end:
@@ -136,6 +142,7 @@ def main() -> int:
     except RenderError as e:
         again = str(e)
     check("abort of a finished job refused", bool(again), repr(again))
+    c.undo(c.get_undo_state()["index"] - before_long)
 
     for name, args in [("unknown preset", ("no such preset", str(out_dir / "x.mp4"))),
                        ("missing folder", (preset, str(out_dir / "no-such-folder" / "x.mp4"))),
