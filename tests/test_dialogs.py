@@ -45,3 +45,9 @@ def test_guard_can_be_switched_off(monkeypatch):
     with dialogs.dialog_guard(delay=0.0, interval=0.05):
         time.sleep(0.3)
     assert calls == []
+
+
+def test_write_and_overwrite_buttons_are_forbidden():
+    for name in ("Save", "Overwrite", "Replace", "Open Anyway", "Reset Configuration", "Discard", "Delete"):
+        assert name in dialogs.FORBIDDEN_BUTTONS
+    assert not dialogs.FORBIDDEN_BUTTONS & set(dialogs.SAFE_BUTTONS.values())

@@ -8,7 +8,9 @@ Policy (title without the " - Kdenlive" suffix -> button to press):
     File Recovery           -> No      (do not restore an auto-saved file)
     Project Already Opened  -> Cancel  (the project is open already; "Open Anyway" risks data loss)
 
-Never pressed by any rule: "Reset Configuration", "Open Anyway", "Discard", "Delete".
+Never pressed by any rule: "Reset Configuration", "Open Anyway", "Discard", "Delete", and anything that
+writes or overwrites a file without a user request ("Save", "Overwrite", "Replace"). Such a dialog
+stays open and is reported as unknown.
 Switch off with the environment variable KDENLIVE_NO_DIALOG_GUARD=1.
 """
 
@@ -26,7 +28,7 @@ SAFE_BUTTONS: dict[str, str] = {
     "File Recovery": "No",
     "Project Already Opened": "Cancel",
 }
-FORBIDDEN_BUTTONS = frozenset({"Reset Configuration", "Open Anyway", "Discard", "Delete"})
+FORBIDDEN_BUTTONS = frozenset({"Reset Configuration", "Open Anyway", "Discard", "Delete", "Save", "Overwrite", "Replace"})
 
 # PowerShell script: lists modal windows of kdenlive.exe, presses `$Press` map entries.
 _PS = r"""
@@ -61,7 +63,8 @@ foreach ($w in $wins) {
   $pressed = $null
   if ($env:KDENLIVE_DIALOG_PRESS -eq '1') {
     $want = $policy.$title
-    if ($want) {
+    $forbidden = ConvertFrom-Json $env:KDENLIVE_DIALOG_FORBIDDEN
+    if ($want -and ($forbidden -notcontains $want)) {
       foreach ($b in $btns) { if ($b.Current.Name -eq $want) {
         $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); $pressed = $want; break } }
     }
@@ -77,6 +80,7 @@ def _run(press: bool) -> list[dict]:
         return []
     env = dict(os.environ)
     env["KDENLIVE_DIALOG_POLICY"] = json.dumps(SAFE_BUTTONS)
+    env["KDENLIVE_DIALOG_FORBIDDEN"] = json.dumps(sorted(FORBIDDEN_BUTTONS))
     env["KDENLIVE_DIALOG_PRESS"] = "1" if press else "0"
     # Policy sanity: a rule may never press a forbidden button.
     assert not FORBIDDEN_BUTTONS & set(SAFE_BUTTONS.values())
