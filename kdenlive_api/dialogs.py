@@ -53,6 +53,8 @@ foreach ($w in $wins) {
   $menu = $w.FindFirst($S::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuBar)))
   if ($menu) { continue }
   $title = $w.Current.Name -replace ' - Kdenlive$', ''
+  # a dialog has a title and only a few buttons; the main window and its docks have neither
+  if ($title -eq '' -or $btns.Count -gt 8) { continue }
   $texts = @()
   foreach ($t in $w.FindAll($S::Descendants, (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)))) { $texts += $t.Current.Name }
   $names = @(); foreach ($b in $btns) { $names += $b.Current.Name }
