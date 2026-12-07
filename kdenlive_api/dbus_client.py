@@ -892,6 +892,26 @@ class KdenliveDBus:
         result = self._call("scriptGetClipEffects", clip_id)
         return result if isinstance(result, str) else ""
 
+    def get_clip_effect_ids(self, clip_id: int) -> list:
+        """Asset ids of the effects on a timeline clip (e.g. ["qtblend"]); names are translated, ids are not."""
+        result = self._call("scriptGetClipEffectIds", clip_id)
+        return [str(x) for x in result] if isinstance(result, list) else []
+
+    def get_clip_note(self, clip_id: int) -> str:
+        """Free text note stored on a timeline clip (saved with the project). Empty when none."""
+        result = self._call("scriptGetClipNote", clip_id)
+        return result if isinstance(result, str) else ""
+
+    def set_clip_note(self, clip_id: int, text: str) -> bool:
+        return bool(self._call("scriptSetClipNote", clip_id, text))
+
+    def begin_undo_group(self, label: str) -> bool:
+        """Every undoable change until end_undo_group() becomes one undo step. Groups nest."""
+        return bool(self._call("scriptBeginUndoGroup", label))
+
+    def end_undo_group(self) -> bool:
+        return bool(self._call("scriptEndUndoGroup"))
+
     def set_effect_param(self, clip_id: int, effect_id: str,
                          param_name: str, value: str) -> bool:
         """Set a single parameter on an existing effect.
