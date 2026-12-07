@@ -707,10 +707,29 @@ class KdenliveDBus:
             return result.lower() == "true"
         return bool(result)
 
-    def insert_clip(self, bin_clip_id: str, track_id: int, position: int) -> int:
+    def insert_clip(self, bin_clip_id: str, track_id: int, position: int,
+                    in_point: int | None = None, out_point: int | None = None) -> int:
+        """Insert a bin clip; returns the timeline clip id or -1.
+
+        bin_clip_id may carry the prefix "A" (sound only) or "V" (picture only). With in_point
+        and out_point (source frames, out inclusive: duration = out - in + 1) the clip is
+        inserted with that source window in one step and one undo entry ("id/in/out", as the
+        clip monitor's zone is inserted). Prefer this to insert + slip_clip: live 2026-12-07, a slipped clip
+        falls back to in 0 when Kdenlive reinserts it (mix, move on the same track, speed),
+        a clip inserted with its zone keeps its in point.
+        """
         valid = self._get_valid_track_ids()
         if valid and track_id not in valid:
             return -1  # Non-existent track
+        if in_point is not None or out_point is not None:
+            if "/" in str(bin_clip_id):
+                raise ValueError(f"bin_clip_id {bin_clip_id!r} already holds a zone")
+            if in_point is None or out_point is None:
+                raise ValueError("give both in_point and out_point (out inclusive)")
+            start, end = int(in_point), int(out_point)
+            if start < 0 or end < start:
+                raise ValueError(f"bad zone in={in_point} out={out_point}")
+            bin_clip_id = f"{bin_clip_id}/{start}/{end}"
         result = self._call("scriptInsertClip", bin_clip_id, track_id, position)
         return int(result) if isinstance(result, str) else result
 
