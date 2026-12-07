@@ -74,6 +74,17 @@ def test_beside_takes_the_field_on_the_label_row():
     assert ui.beside(TREE, "No such label") is None
 
 
+def test_beside_leaves_out_a_collapsed_row():
+    tree = [
+        {"path": "1", "class": "QFrame", "name": "zoneFrame", "x": 3, "y": 70, "w": 389, "h": 0},
+        {"path": "1/2", "class": "TimecodeDisplay", "text": "00:00:00:00", "x": 88, "y": 70, "w": 109, "h": 16},
+        {"path": "2/1", "class": "TimecodeDisplay", "text": "00:00:00:08", "x": 271, "y": 76, "w": 109, "h": 20},
+        {"path": "2/2", "class": "QLabel", "text": "Duration", "x": 9, "y": 76, "w": 46, "h": 20},
+    ]
+    assert ui.collapsed(tree) == {"1", "1/2"}
+    assert ui.beside(tree, "Duration", cls="TimecodeDisplay")["text"] == "00:00:00:08"
+
+
 def test_number_and_timecode():
     assert ui.number("51,020408%") == pytest.approx(51.020408)
     assert ui.number("-100%") == -100

@@ -36,11 +36,21 @@ def _related(a: str, b: str) -> bool:
     return a == b or a.startswith(b + "/") or b.startswith(a + "/")
 
 
+def collapsed(tree: list[dict]) -> set[str]:
+    """Paths of the widgets inside an ancestor of zero width or height (a collapsed frame such as an effect's
+    zone row): Qt reports them visible, but nobody sees them."""
+    zero = [w["path"] for w in tree if not w.get("w") or not w.get("h")]
+    return {w["path"] for w in tree if any(w["path"] == z or w["path"].startswith(z + "/") for z in zero)}
+
+
 def beside(tree: list[dict], label: str, cls: str | None = None, under: str | None = None) -> dict | None:
     """The widget on the same row as the label whose text is ``label`` (a trailing ":" is ignored on both
     sides), nearest to it horizontally; with ``cls``, only widgets of that class. For forms where the label
-    and the field are siblings in a grid (mix Duration, effect parameters, fade Duration)."""
+    and the field are siblings in a grid (mix Duration, effect parameters, fade Duration). Widgets inside a
+    collapsed ancestor are left out."""
     want = label.rstrip(":").strip()
+    hidden = collapsed(tree)
+    tree = [w for w in tree if w["path"] not in hidden]
     labels = [w for w in tree if w.get("class") in ("QLabel", "KSqueezedTextLabel", "QCheckBox")
               and str(w.get("text", "")).rstrip(":").strip() == want
               and (under is None or w["path"].startswith(under.rstrip("/") + "/"))]
