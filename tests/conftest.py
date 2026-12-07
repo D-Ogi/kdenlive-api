@@ -8,6 +8,8 @@ import pytest
 
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# never probe a running Kdenlive from unit tests
+os.environ.setdefault("KDENLIVE_API_TRANSPORT", "text")
 
 
 class MockDBus:

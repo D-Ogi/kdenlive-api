@@ -8,7 +8,9 @@ import sys
 import time
 from typing import Any
 
+from kdenlive_api import batch as _batch
 from kdenlive_api.dialogs import dialog_guard
+import os
 
 from kdenlive_api.constants import (
     DBUS_IFACE_SCRIPTING,
@@ -85,6 +87,7 @@ class KdenliveDBus:
     def __init__(self):
         self._backend = _get_dbus_backend()
         self._proxy = None
+        self._transport: str | None = None  # "batch" or "text", decided on the first call
         self._service = self._discover_service()
         self._connect()
 
@@ -137,10 +140,55 @@ class KdenliveDBus:
         with dialog_guard():
             return self._call_unguarded(method, *args)
 
+    def batch(self, calls, label: str | None = None, stop_on_error: bool = True) -> dict:
+        """Many calls in one D-Bus call (ScriptApi::scriptBatch), real JSON types in the reply.
+
+        ``calls``: (method, args) pairs. With ``label`` the calls are one undo step, undone
+        again when a call fails and ``stop_on_error`` is set. Returns the reply dict
+        (see kdenlive_api.batch). Raises RuntimeError when Kdenlive has no scriptBatch.
+        """
+        with dialog_guard():
+            return self._batch_unguarded(_batch.encode_request(calls, label, stop_on_error))
+
+    def _batch_unguarded(self, request: str) -> dict:
+        arg, tmp = _batch.argument_for(request)
+        qdbus = _find_dbus_tool("qdbus") or "qdbus"
+        try:
+            for attempt in (0, 1):
+                cmd = [qdbus, self._service, DBUS_PATH, f"{DBUS_IFACE_SCRIPTING}.scriptBatch", arg]
+                r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=120)
+                if r.returncode == 0:
+                    return _batch.decode_reply(r.stdout.strip())
+                if attempt == 0:  # the service may have restarted under a new name
+                    old = self._service
+                    self._service = self._discover_service()
+                    if self._service != old:
+                        continue
+                raise RuntimeError(f"scriptBatch failed (exit {r.returncode}): {(r.stderr or r.stdout).strip()[:300]}")
+        finally:
+            if tmp:
+                os.unlink(tmp)
+        raise RuntimeError("scriptBatch failed")
+
+    def _use_batch(self) -> bool:
+        """JSON transport when Kdenlive offers scriptBatch; KDENLIVE_API_TRANSPORT=text forces the old one."""
+        if self._transport is None:
+            if os.environ.get("KDENLIVE_API_TRANSPORT", "").lower() == "text" or self._proxy is not None:
+                self._transport = "text"
+            else:
+                try:
+                    self._transport = "batch" if "results" in self._batch_unguarded('{"calls":[]}') else "text"
+                except (RuntimeError, ValueError, OSError, subprocess.TimeoutExpired):
+                    self._transport = "text"
+        return self._transport == "batch"
+
     def _call_unguarded(self, method: str, *args) -> Any:
         if self._proxy is not None:
             func = getattr(self._proxy, method)
             return func(*args)
+        if self._use_batch():
+            reply = self._batch_unguarded(_batch.encode_request([(method, args)]))
+            return _batch.legacy_shape(_batch.single_value(reply, method))
         try:
             return self._call_subprocess(method, *args)
         except (subprocess.CalledProcessError, Exception) as e:
