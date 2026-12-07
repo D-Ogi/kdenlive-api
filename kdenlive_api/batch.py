@@ -33,10 +33,36 @@ class BatchCallError(RuntimeError):
         self.method, self.error, self.arg = method, error, arg
 
 
-def encode_request(calls: Iterable[tuple[str, Iterable[Any]]], label: str | None = None,
-                   stop_on_error: bool = True) -> str:
-    """One-line ASCII JSON for scriptBatch. ``calls`` holds (method, args) pairs."""
-    body: dict[str, Any] = {"calls": [{"method": m, "args": [_plain(a) for a in args]} for m, args in calls]}
+def ref(index: int, *, key: str | None = None, item: int | None = None) -> dict:
+    """Argument that takes the result of call ``index`` of the same batch (``key`` of a map,
+    ``item`` of a list, -1 = last). A call referring to a failed call fails with the reason."""
+    r: dict[str, Any] = {"$ref": int(index)}
+    if key is not None:
+        r["key"] = key
+    if item is not None:
+        r["index"] = int(item)
+    return r
+
+
+def _call_entry(call: Any) -> dict:
+    """(method, args), (method, args, expect) or {"method", "args", "expect"} -> request entry."""
+    if isinstance(call, dict):
+        entry = {"method": call["method"], "args": [_plain(a) for a in call.get("args", [])]}
+        if call.get("expect") is not None:
+            entry["expect"] = call["expect"]
+        return entry
+    method, args, *rest = call
+    entry = {"method": method, "args": [_plain(a) for a in args]}
+    if rest and rest[0] is not None:
+        entry["expect"] = rest[0]
+    return entry
+
+
+def encode_request(calls: Iterable[Any], label: str | None = None, stop_on_error: bool = True) -> str:
+    """One-line ASCII JSON for scriptBatch. A call is (method, args), (method, args, expect) or a dict
+    {"method", "args", "expect"}. expect: {"equals": v} (an object matches as a subset, "25" == 25),
+    {"not": [v, ...]}, optionally with "key" or "index" to check a part of the result."""
+    body: dict[str, Any] = {"calls": [_call_entry(c) for c in calls]}
     if label:
         body["label"] = label
     if not stop_on_error:
@@ -82,6 +108,27 @@ def decode_reply(text: str) -> dict:
     if not isinstance(reply, dict):
         raise ValueError(f"scriptBatch reply is not an object: {text[:200]!r}")
     return reply
+
+
+class BatchResult(list):
+    """The results of a batch, one dict per call that ran: {"index", "method", "ok", "value" | "error",
+    "arg"?}. ``ok``: every call succeeded; ``rolled_back``: a failed labelled batch was undone;
+    ``error``: the reason when the request itself could not be read."""
+
+    def __init__(self, reply: dict):
+        super().__init__(reply.get("results") or [])
+        self.ok = bool(reply.get("ok"))
+        self.rolled_back = bool(reply.get("rolled_back"))
+        self.error = reply.get("error")
+
+    def values(self) -> list:
+        """The values of all calls; BatchCallError at the first failed one."""
+        out = []
+        for r in self:
+            if not r.get("ok"):
+                raise BatchCallError(str(r.get("method")), str(r.get("error", "failed")), r.get("arg"))
+            out.append(r.get("value"))
+        return out
 
 
 def single_value(reply: dict, method: str) -> Any:

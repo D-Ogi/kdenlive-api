@@ -140,15 +140,17 @@ class KdenliveDBus:
         with dialog_guard():
             return self._call_unguarded(method, *args)
 
-    def batch(self, calls, label: str | None = None, stop_on_error: bool = True) -> dict:
-        """Many calls in one D-Bus call (ScriptApi::scriptBatch), real JSON types in the reply.
+    def batch(self, calls, label: str | None = None, stop_on_error: bool = True) -> "_batch.BatchResult":
+        """Many calls in one D-Bus call (ScriptApi::scriptBatch), real JSON types in the results.
 
-        ``calls``: (method, args) pairs. With ``label`` the calls are one undo step, undone
-        again when a call fails and ``stop_on_error`` is set. Returns the reply dict
-        (see kdenlive_api.batch). Raises RuntimeError when Kdenlive has no scriptBatch.
+        A call is (method, args), (method, args, expect) or {"method", "args", "expect"};
+        an argument kdenlive_api.batch.ref(i, key=..., item=...) takes the result of call i.
+        With ``label`` the calls are one undo step, undone again when a call (or its expect)
+        fails and ``stop_on_error`` is set. Returns a BatchResult: a list of per-call results
+        with .ok, .rolled_back, .values(). Raises RuntimeError when Kdenlive has no scriptBatch.
         """
         with dialog_guard():
-            return self._batch_unguarded(_batch.encode_request(calls, label, stop_on_error))
+            return _batch.BatchResult(self._batch_unguarded(_batch.encode_request(calls, label, stop_on_error)))
 
     def _batch_unguarded(self, request: str) -> dict:
         arg, tmp = _batch.argument_for(request)

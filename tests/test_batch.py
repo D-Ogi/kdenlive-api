@@ -59,3 +59,28 @@ def test_reply_text_from_both_tools():
     assert batch.reply_text(dbus_send) == line
     assert batch.reply_text(line + "\n") == line
     assert batch.single_value(batch.decode_reply(batch.reply_text(dbus_send)), "m") == 'a "q" b'
+
+
+def test_refs_and_expect_are_encoded():
+    text = batch.encode_request([
+        ("scriptInsertClip", ("4", 3, 100), {"not": [-1]}),
+        {"method": "scriptAddClipEffect", "args": [batch.ref(0), "brightness", [], []]},
+        ("scriptGetTimelineClipInfo", (batch.ref(0),), {"equals": {"position": 100}}),
+        ("scriptGetClipsOnTrack", (3,)),
+        ("scriptMoveClip", (batch.ref(3, item=-1, key="id"), 3, 0)),
+    ], label="one step")
+    calls = json.loads(text)["calls"]
+    assert calls[0]["expect"] == {"not": [-1]} and "expect" not in calls[1]
+    assert calls[1]["args"][0] == {"$ref": 0}
+    assert calls[2]["expect"] == {"equals": {"position": 100}}
+    assert calls[4]["args"][0] == {"$ref": 3, "key": "id", "index": -1}
+
+
+def test_batch_result_list():
+    r = batch.BatchResult({"ok": False, "rolled_back": True, "results": [
+        {"index": 0, "method": "a", "ok": True, "value": 5},
+        {"index": 1, "method": "b", "ok": False, "error": "expect failed: got 4"}]})
+    assert r.ok is False and r.rolled_back is True and len(r) == 2 and r[0]["value"] == 5
+    with pytest.raises(batch.BatchCallError, match="expect failed"):
+        r.values()
+    assert batch.BatchResult({"ok": True, "results": [{"ok": True, "value": [1]}]}).values() == [[1]]
