@@ -31,6 +31,7 @@ FORBIDDEN_BUTTONS = frozenset({"Reset Configuration", "Open Anyway", "Discard", 
 # PowerShell script: lists modal windows of kdenlive.exe, presses `$Press` map entries.
 _PS = r"""
 $ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 $A = [System.Windows.Automation.AutomationElement]
 $S = [System.Windows.Automation.TreeScope]
@@ -80,7 +81,7 @@ def _run(press: bool) -> list[dict]:
     try:
         proc = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS],
-            capture_output=True, text=True, encoding="utf-8", timeout=25, env=env)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=25, env=env)
     except (OSError, subprocess.TimeoutExpired):
         return []
     text = (proc.stdout or "").strip()
