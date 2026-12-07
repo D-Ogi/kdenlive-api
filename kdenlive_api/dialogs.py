@@ -10,6 +10,9 @@ Policy (title without the " - Kdenlive" suffix -> button to press):
     Splash Screen           -> Start Normally  (shown after a crash; "Reset Configuration" is never pressed)
     Save As / Open file dialogs (English and Polish titles) -> closed (= Cancel; nothing is written).
         Seen when a script saves an untitled project: the file dialog blocks every call.
+    "Warning" asking to save a changed project (new/open/close project with unsaved changes)
+                            -> Cancel  (the project stays open and unchanged; the call that asked fails,
+                               the caller saves first or decides). Matched on the dialog text (TEXT_RULES).
 
 Never pressed by any rule: "Reset Configuration", "Open Anyway", "Discard", "Delete", and anything that
 writes or overwrites a file without a user request ("Save", "Overwrite", "Replace"). Such a dialog
@@ -36,6 +39,10 @@ SAFE_BUTTONS: dict[str, str] = {
 CLOSE = "<close>"
 for _title in ("Save As", "Save File", "Open", "Open File", "Zapisywanie jako", "Zapisz jako", "Otwieranie", "Otwórz"):
     SAFE_BUTTONS[_title] = CLOSE
+# (title, part of the dialog text, button) for generic titles such as "Warning"
+TEXT_RULES: list[tuple[str, str, str]] = [
+    ("Warning", "Do you want to save your changes", "Cancel"),
+]
 FORBIDDEN_BUTTONS = frozenset({"Reset Configuration", "Open Anyway", "Discard", "Delete", "Save", "Overwrite", "Replace"})
 
 # PowerShell script: lists modal windows of kdenlive.exe, presses `$Press` map entries.
@@ -71,6 +78,11 @@ foreach ($w in $wins) {
   $pressed = $null
   if ($env:KDENLIVE_DIALOG_PRESS -eq '1') {
     $want = $policy.$title
+    if (-not $want) {
+      $joined = $texts -join ' '
+      foreach ($r in (ConvertFrom-Json $env:KDENLIVE_DIALOG_TEXT_RULES)) {
+        if ($r[0] -eq $title -and $joined.Contains($r[1])) { $want = $r[2]; break } }
+    }
     $forbidden = ConvertFrom-Json $env:KDENLIVE_DIALOG_FORBIDDEN
     if ($want -eq '<close>') {
       $wp = $w.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
@@ -93,8 +105,9 @@ def _run(press: bool) -> list[dict]:
     env["KDENLIVE_DIALOG_POLICY"] = json.dumps(SAFE_BUTTONS)
     env["KDENLIVE_DIALOG_FORBIDDEN"] = json.dumps(sorted(FORBIDDEN_BUTTONS))
     env["KDENLIVE_DIALOG_PRESS"] = "1" if press else "0"
+    env["KDENLIVE_DIALOG_TEXT_RULES"] = json.dumps(TEXT_RULES)
     # Policy sanity: a rule may never press a forbidden button.
-    assert not FORBIDDEN_BUTTONS & set(SAFE_BUTTONS.values())
+    assert not FORBIDDEN_BUTTONS & (set(SAFE_BUTTONS.values()) | {r[2] for r in TEXT_RULES})
     try:
         proc = subprocess.run(
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", _PS],

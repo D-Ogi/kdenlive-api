@@ -57,3 +57,9 @@ def test_file_dialogs_are_closed_not_answered():
     for title in ("Save As", "Zapisywanie jako", "Open", "Otwieranie"):
         assert dialogs.SAFE_BUTTONS[title] == dialogs.CLOSE
     assert dialogs.CLOSE not in dialogs.FORBIDDEN_BUTTONS
+
+
+def test_save_changes_question_is_cancelled_not_answered():
+    rules = {(title, text): button for title, text, button in dialogs.TEXT_RULES}
+    assert rules[("Warning", "Do you want to save your changes")] == "Cancel"
+    assert not {"Save", "Do Not Save"} & {b for _, _, b in dialogs.TEXT_RULES}
