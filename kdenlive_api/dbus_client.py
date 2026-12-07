@@ -762,6 +762,17 @@ class KdenliveDBus:
     def add_mix(self, clip_id_a: int, clip_id_b: int, duration_frames: int) -> bool:
         return bool(self._call("scriptAddMix", clip_id_a, clip_id_b, duration_frames))
 
+    def add_mix_of_type(self, clip_id_a: int, clip_id_b: int, duration_frames: int,
+                        transition_id: str = "luma") -> bool:
+        """Mix of a given type (id from get_available_transitions). The clips need free
+        frames after A and before B, as in the UI."""
+        return bool(self._call("scriptAddMixOfType", clip_id_a, clip_id_b,
+                               duration_frames, transition_id))
+
+    def set_mix_param(self, clip_id: int, name: str, value: str) -> bool:
+        """Set a parameter of the mix that ends at clip_id (undoable, like the mix panel)."""
+        return bool(self._call("scriptSetMixParam", clip_id, name, str(value)))
+
     def add_composition(self, transition_id: str, track_id: int,
                         position: int, duration: int) -> int:
         result = self._call("scriptAddComposition",
