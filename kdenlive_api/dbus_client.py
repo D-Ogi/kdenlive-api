@@ -8,6 +8,8 @@ import sys
 import time
 from typing import Any
 
+from kdenlive_api.dialogs import dialog_guard
+
 from kdenlive_api.constants import (
     DBUS_IFACE_SCRIPTING,
     DBUS_PATH,
@@ -127,7 +129,15 @@ class KdenliveDBus:
             self._backend = "subprocess"
 
     def _call(self, method: str, *args) -> Any:
-        """Call a D-Bus method on the scripting interface."""
+        """Call a D-Bus method on the scripting interface.
+
+        A modal dialog blocks the call; dialog_guard answers known dialogs
+        (see dialogs.py) while the call is in flight.
+        """
+        with dialog_guard():
+            return self._call_unguarded(method, *args)
+
+    def _call_unguarded(self, method: str, *args) -> Any:
         if self._proxy is not None:
             func = getattr(self._proxy, method)
             return func(*args)
