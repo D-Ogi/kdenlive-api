@@ -218,7 +218,8 @@ class KdenliveDBus:
         """Parse dbus-send --print-reply output to extract the value.
 
         Returns:
-            str for simple values
+            bool for a bare boolean reply
+            str for other simple values
             list[str] for string arrays (as)
             list[dict] for variant arrays (av) containing dicts
             dict for dict entries (a{sv})
@@ -233,6 +234,12 @@ class KdenliveDBus:
 
         if not payload:
             return ""
+
+        # A bare boolean reply must become a real bool: callers do bool(result)
+        # and bool("false") would be True. Booleans nested in dicts/lists stay
+        # strings ("true"/"false"), which existing callers compare against.
+        if len(payload) == 1 and payload[0].strip().startswith("boolean "):
+            return payload[0].strip()[8:].strip().lower() == "true"
 
         result, _ = KdenliveDBus._parse_dbus_value(payload, 0)
         return result
