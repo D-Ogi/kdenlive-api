@@ -57,6 +57,14 @@ def _find_dbus_tool(name: str) -> str | None:
     return shutil.which(name)
 
 
+class RenderError(RuntimeError):
+    """Kdenlive refused a render request or an abort; the message is Kdenlive's reason."""
+
+
+class ProjectRefused(RuntimeError):
+    """new_project / open_project did not happen; the message says why, e.g. "refused: unsaved changes"."""
+
+
 class KdenliveDBus:
     """Low-level D-Bus proxy for Kdenlive scripting methods.
 
@@ -431,20 +439,43 @@ class KdenliveDBus:
 
     # ── Project Management ─────────────────────────────────────────────
 
-    def new_project(self, name: str) -> str:
-        return self._call("scriptNewProject", name)
+    def new_project(self, name: str = "", discard: bool = False) -> str:
+        """Close the open project and start an untitled one, with no window; returns its file name ("untitled").
 
-    def open_project(self, file_path: str) -> bool:
+        With unsaved changes Kdenlive refuses (ProjectRefused "refused: unsaved changes") unless
+        discard=True, which drops them without asking. `name` is not used by Kdenlive (save_project_as names it).
+        """
+        return str(self._project_call("scriptNewProjectEx", bool(discard)).get("name") or "untitled")
+
+    def open_project(self, file_path: str, discard: bool = False) -> bool:
+        """Open a .kdenlive file with no save question. Unsaved changes in the open project: ProjectRefused
+        "refused: unsaved changes" unless discard=True. A missing file or an archive raises ProjectRefused too.
+        A newer auto-saved version is never recovered and never asked about: the saved file opens, the autosave
+        stays, and a Python warning says so. Returns True (opening the file that is already open and unchanged is a no-op)."""
+        r = self._project_call("scriptOpenProjectEx", file_path, bool(discard))
+        if r.get("warning"):
+            # e.g. a newer auto-saved version exists: a script never gets the recovery question
+            import warnings
+            warnings.warn(str(r["warning"]), stacklevel=2)
+        return True
+
+    def _project_call(self, method: str, *args) -> dict:
         delay = 0.5
         for attempt in range(10):
             try:
-                return bool(self._call("scriptOpenProject", file_path))
-            except (subprocess.CalledProcessError, Exception):
+                r = self._call(method, *args)
+                break
+            except (subprocess.CalledProcessError, OSError):
+                # Kdenlive not answering yet (starting up): try again
                 if attempt == 9:
                     raise
                 time.sleep(delay)
                 delay = min(delay * 1.5, 3.0)
-        return False
+        if not isinstance(r, dict):
+            raise ProjectRefused(f"unexpected reply from {method}: {r!r}")
+        if str(r.get("ok")).lower() != "true":
+            raise ProjectRefused(str(r.get("error") or f"{method} failed"))
+        return r
 
     def save_project(self) -> bool:
         """Save the open project to its file. False for an untitled project (use save_project_as):
@@ -529,8 +560,8 @@ class KdenliveDBus:
         return d
 
     def get_undo_state(self) -> dict:
-        """{"index": int, "count": int, "clean": bool, "group_open": bool} of the undo stack
-        (scriptGetUndoIndex, scripting 4). Cheap, and allowed inside a labelled batch, where an
+        """{"index": int, "count": int, "clean": bool, "group_open": bool, "modified": bool} of the undo stack
+        (scriptGetUndoIndex, scripting 4; "modified" = the project has unsaved changes, scripting 5). Cheap, and allowed inside a labelled batch, where an
         open group is not counted yet. Use it to check that nothing (a person in the UI, another
         script) moved the stack between two calls."""
         if self._use_batch():
@@ -540,7 +571,8 @@ class KdenliveDBus:
             v = dict(self._call("scriptGetUndoIndex"))
         return {"index": int(v.get("index", 0)), "count": int(v.get("count", 0)),
                 "clean": str(v.get("clean")).lower() in ("true", "1"),
-                "group_open": str(v.get("group_open")).lower() in ("true", "1")}
+                "group_open": str(v.get("group_open")).lower() in ("true", "1"),
+                "modified": str(v.get("modified")).lower() in ("true", "1")}
 
     # ── Shader effects from JSON (gen_*.json) ─────────────────────────
 
@@ -2008,8 +2040,59 @@ class KdenliveDBus:
 
     # ── Render ─────────────────────────────────────────────────────────
 
-    def render(self, url: str) -> None:
-        self._call("scriptRender", url)
+    def open_render_dialog(self) -> None:
+        """Open Kdenlive's Render dialog with a script export prepared (the old scriptRender). Shows a window."""
+        self._call("scriptRender", "")
+
+    def render(self, preset: str, path: str, in_point: int | None = None, out_point: int | None = None,
+               overwrite: bool = False, params: dict[str, str] | None = None) -> dict:
+        """Put a render job in Kdenlive's own queue (Render dialog, jobs tab; abortable there), with no window.
+
+        preset: a name from get_render_presets(). path: absolute output file; its folder must exist.
+        in_point / out_point: first frame and first frame NOT rendered (as the zone); None = project start / end.
+        overwrite: replace an existing file; without it an existing file raises.
+        params: preset parameter overrides, e.g. {"crf": "18"}.
+        The project is not changed (no undo step, not marked modified).
+        Returns {"output": absolute path, "warning": text or ""}; raises RenderError with Kdenlive's reason.
+        Then wait_for_render(path) or poll get_render_jobs().
+        """
+        keys = [str(k) for k in (params or {})]
+        values = [str(v) for v in (params or {}).values()]
+        r = self._call("scriptStartRender", preset, path, -1 if in_point is None else int(in_point),
+                       -1 if out_point is None else int(out_point), bool(overwrite), keys, values)
+        if not isinstance(r, dict):
+            raise RenderError(f"unexpected reply from scriptStartRender: {r!r}")
+        if str(r.get("ok")).lower() != "true":
+            raise RenderError(str(r.get("error") or "render refused"))
+        return {"output": str(r.get("output", path)), "warning": str(r.get("warning") or "")}
+
+    def wait_for_render(self, path: str, timeout: float = 600, poll: float = 1.0) -> dict:
+        """Wait until the job writing `path` is finished, error or aborted; return its get_render_jobs() entry.
+
+        Polls at most every 0.5 s (poll is raised to 0.5). Raises TimeoutError with the last state, or
+        RenderError if no job writes `path`.
+        """
+        poll = max(0.5, float(poll))
+        end = time.monotonic() + timeout
+        job: dict | None = None
+        while True:
+            job = self.find_render_job(path)
+            if job is None:
+                raise RenderError(f"no render job writes {path}")
+            if job.get("state") in ("finished", "error", "aborted"):
+                return job
+            if time.monotonic() >= end:
+                raise TimeoutError(f"render of {path} still {job.get('state')} at {job.get('progress')}% after {timeout} s")
+            time.sleep(poll)
+
+    def find_render_job(self, path: str) -> dict | None:
+        """The newest get_render_jobs() entry for `path` (same file, case and slashes ignored), or None."""
+        want = os.path.normcase(os.path.abspath(path))
+        found = None
+        for job in self.get_render_jobs():
+            if os.path.normcase(os.path.abspath(str(job.get("path", "")))) == want:
+                found = job
+        return found
 
     # ── Selection ─────────────────────────────────────────────────────
 
@@ -2072,53 +2155,59 @@ class KdenliveDBus:
     def render_with_params(self, output_file: str, preset_name: str = "",
                            in_frame: int = -1, out_frame: int = -1,
                            params: dict[str, str] | None = None) -> bool:
-        """Render timeline with custom parameters.
-
-        Args:
-            output_file: Output file path.
-            preset_name: Render preset name (e.g. "MP4-H264/MP4 - H.264").
-            in_frame: Start frame (-1 = project start).
-            out_frame: End frame (-1 = project end).
-            params: Optional dict of FFmpeg/MLT parameter overrides
-                    (e.g. {"crf": "19", "preset": "fast"}).
+        """Older form of render(): False instead of the reason, never overwrites. out_frame is the first frame
+        NOT rendered.
         """
-        keys = list(params.keys()) if params else []
-        values = list(params.values()) if params else []
-        result = self._call("scriptRenderWithParams",
-                            output_file, preset_name,
-                            in_frame, out_frame, keys, values)
-        if isinstance(result, str):
-            return result.lower() == "true"
-        return bool(result)
+        try:
+            self.render(preset_name, output_file, None if in_frame < 0 else in_frame,
+                        None if out_frame < 0 else out_frame, overwrite=False, params=params)
+            return True
+        except RenderError:
+            return False
 
-    def get_render_presets(self) -> list[str]:
-        """Get list of available render preset names."""
+    def get_render_presets(self) -> list[dict]:
+        """Render presets: [{"name", "group", "extension", "editable": bool, "error": "" or why it cannot be used}]."""
         result = self._call("scriptGetRenderPresets")
-        if isinstance(result, list):
-            return [str(p) for p in result]
-        return []
+        if not isinstance(result, list):
+            return []
+        out = []
+        for p in result:
+            if isinstance(p, dict):
+                out.append({"name": str(p.get("name", "")), "group": str(p.get("group", "")),
+                            "extension": str(p.get("extension", "")),
+                            "editable": str(p.get("editable")).lower() == "true", "error": str(p.get("error") or "")})
+        return out
 
     def get_render_jobs(self) -> list[dict]:
-        """Get list of render jobs with status and progress.
-
-        Returns list of dicts: {path, status, progress (0-100), frame}.
-        Status values: waiting, starting, running, finished, failed, aborted.
-        """
+        """Jobs of Kdenlive's render queue (also shown in the Render dialog's jobs tab):
+        [{"path", "state": waiting|running|finished|error|aborted, "progress": 0-100, "error", "message",
+          "started", "finished" (ISO time or ""), "seconds"}]."""
         result = self._call("scriptGetRenderJobs")
-        if isinstance(result, list):
-            jobs = []
-            for item in result:
-                if isinstance(item, dict):
-                    jobs.append(item)
-            return jobs
-        return []
+        if not isinstance(result, list):
+            return []
+        jobs = []
+        for j in result:
+            if isinstance(j, dict):
+                job = dict(j)
+                job["progress"] = int(float(job.get("progress") or 0))
+                job["seconds"] = float(job.get("seconds") or 0)
+                jobs.append(job)
+        return jobs
+
+    def abort_render(self, path: str) -> None:
+        """Abort the running job writing `path`, or take a waiting one out of the queue, with no confirmation
+        window. Raises RenderError with the reason (e.g. no such job, already finished)."""
+        r = self._call("scriptAbortRenderJob", path)
+        if not isinstance(r, dict) or str(r.get("ok")).lower() != "true":
+            raise RenderError(str(r.get("error") if isinstance(r, dict) else r) or "abort refused")
 
     def abort_render_job(self, output_path: str) -> bool:
-        """Abort a running render job by its output file path."""
-        result = self._call("scriptAbortRenderJob", output_path)
-        if isinstance(result, str):
-            return result.lower() == "true"
-        return bool(result)
+        """Older form of abort_render(): False instead of the reason."""
+        try:
+            self.abort_render(output_path)
+            return True
+        except RenderError:
+            return False
 
     # ── Project Profile ──────────────────────────────────────────────
 

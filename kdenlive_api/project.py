@@ -156,8 +156,9 @@ class Project:
         return "job_1"
 
     def StartRendering(self, *job_ids, is_interactive_mode: bool = False) -> bool:
-        """Start rendering. Triggers Kdenlive's scriptRender."""
-        self._dbus.render("")
+        """Start rendering. Opens Kdenlive's Render dialog (scriptRender); for a render without a window use
+        KdenliveDBus.render(preset, path)."""
+        self._dbus.open_render_dialog()
         return True
 
     def IsRenderingInProgress(self) -> bool:

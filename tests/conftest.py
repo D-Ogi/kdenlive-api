@@ -37,11 +37,11 @@ class MockDBus:
         self._properties = {}
 
     # Project
-    def new_project(self, name):
+    def new_project(self, name="", discard=False):
         self._project_name = name
         return name
 
-    def open_project(self, path):
+    def open_project(self, path, discard=False):
         self._project_path = path
         return True
 
@@ -219,7 +219,7 @@ class MockDBus:
     def pause(self):
         pass
 
-    def render(self, url):
+    def open_render_dialog(self):
         pass
 
 
